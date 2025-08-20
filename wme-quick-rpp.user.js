@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Quick RPP
 // @namespace    https://github.com/WazeDev/wme-quick-rpp
-// @version      0.0.1
+// @version      0.0.2
 // @description  Add RPPs with incrementing HNs.
 // @author       Gavin Canon-Phratsachack (https://github.com/gncnpk)
 // @match        https://beta.waze.com/*editor*
@@ -16,36 +16,153 @@
 
 (function() {
     'use strict';
+
+    // Shortcut storage configuration
+    const STORAGE_KEY = 'WME_QuickRPP_Shortcuts';
+
+    // Modifier key mappings for WME shortcuts
+    const KeyModifiers = {
+        1: "C",    // Ctrl
+        2: "S",    // Shift
+        3: "CS",   // Ctrl+Shift
+        4: "A",    // Alt
+        5: "AC",   // Alt+Ctrl
+        6: "AS",   // Alt+Shift
+        7: "ACS"   // Alt+Ctrl+Shift
+    };
+
+    // Default shortcut definitions
+    const defaultDefs = [
+        {
+            shortcutId: 'wme-quick-rpp-create',
+            description: 'Create RPP with Incremented HN',
+            callback: duplicateRPP,
+            shortcutKeys: null
+        },
+        {
+            shortcutId: 'wme-quick-rpp-toggle-bulk-add',
+            description: 'Toggle Bulk Creation',
+            callback: toggleBulkAdd,
+            shortcutKeys: null
+        }
+    ];
+
     let sdk;
     let increment = localStorage.getItem("WQR_HN_INCREMENT") || 0;
     let lockLevel = localStorage.getItem("WQR_LOCK_LEVEL") || 1;
     let NewRPPHNElement;
     let toggleBulkAddElement;
     let isBulkAdd;
+
     if (localStorage.getItem("WQR_BULK_ADD_ENABLED") === 'true') {
         isBulkAdd = true;
     } else {
         isBulkAdd = false;
     }
+
     window.SDK_INITIALIZED.then(init);
+
+    /**
+     * Convert WME-style "modMask,keyCode" string to human-readable form
+     * @param {string|null} shortcutKeys - WME format like "2,85" or null
+     * @returns {string|null} - Human readable like "S+85" or null
+     */
+    function convertShortcutKeys(shortcutKeys) {
+        // Handle null input
+        if (shortcutKeys == null) {
+            return null;
+        }
+
+        // If not "number,number" format, assume already human-readable
+        if (!/^\d+,\d+$/.test(shortcutKeys)) {
+            return shortcutKeys;
+        }
+
+        // Parse and convert WME format to human-readable
+        const [maskStr, keyCode] = shortcutKeys.split(",");
+        const mask = parseInt(maskStr, 10);
+        const modString = KeyModifiers[mask] || "";
+
+        return modString ? `${modString}+${keyCode}` : keyCode;
+    }
+
+    function loadStoredShortcuts() {
+        let storedList = []
+        try {
+            storedList = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+        } catch (e) {
+            console.warn('WME Quick RPP: Could not parse stored shortcuts, resetting to defaults')
+            storedList = []
+        }
+        return storedList;
+    }
+
+    function storeShortcuts() {
+        console.log("WME Quick RPP: Storing shortcuts...");
+
+        // Get IDs of shortcuts managed by this script
+        const ours = new Set(defaultDefs.map(d => d.shortcutId))
+
+        // Filter and format shortcuts for storage
+        const toStore = sdk.Shortcuts
+            .getAllShortcuts()
+            .filter(s => ours.has(s.shortcutId))
+            .map(s => ({
+                shortcutId: s.shortcutId,
+                description: s.description,
+                shortcutKeys: s.shortcutKeys
+            }))
+
+        // Save to localStorage
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore))
+    }
 
     function init() {
         sdk = window.getWmeSdk({
             scriptId: 'wme-quick-rpp',
             scriptName: 'WME Quick RPP'
         });
-        sdk.Shortcuts.createShortcut({
-            callback: duplicateRPP,
-            description: "Create RPP with Incremented HN",
-            shortcutKeys: null,
-            shortcutId: "wme-quick-rpp-create"
-        })
-        sdk.Shortcuts.createShortcut({
-            callback: toggleBulkAdd,
-            description: "Toggle Bulk Creation",
-            shortcutKeys: null,
-            shortcutId: "wme-quick-rpp-toggle-bulk-add"
+
+        // Load stored shortcuts and register them
+        const existingIds = sdk.Shortcuts
+            .getAllShortcuts()
+            .map(s => s.shortcutId);
+
+        let storedList = loadStoredShortcuts();
+
+        if (storedList.length) {
+            console.log('WME Quick RPP: Importing stored shortcuts');
+            for (const st of storedList) {
+                const def = defaultDefs.find(d => d.shortcutId === st.shortcutId);
+                if (!def) {
+                    console.warn(`WME Quick RPP: Unknown shortcutId ${st.shortcutId}`);
+                    continue;
+                }
+                const toCreate = {
+                    shortcutId: def.shortcutId,
+                    description: def.description,
+                    callback: def.callback,
+                    shortcutKeys: convertShortcutKeys(st.shortcutKeys)
+                };
+                if (!existingIds.includes(def.shortcutId)) {
+                    sdk.Shortcuts.createShortcut(toCreate);
+                }
+            }
+        } else {
+            console.log('WME Quick RPP: No stored shortcuts, registering defaults');
+            for (const def of defaultDefs) {
+                if (!existingIds.includes(def.shortcutId)) {
+                    sdk.Shortcuts.createShortcut(def);
+                }
+            }
+        }
+
+        // Set up automatic storage when shortcuts are edited
+        sdk.Events.on({
+            eventName: 'wme-after-edit',
+            eventHandler: storeShortcuts
         });
+
         sdk.Sidebar.registerScriptTab().then(async (res) => {
             res.tabLabel.innerText = "Quick RPP";
             res.tabPane.innerHTML = `
