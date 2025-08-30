@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Quick RPP
 // @namespace    https://github.com/WazeDev/wme-quick-rpp
-// @version      0.0.2
+// @version      0.0.3
 // @description  Add RPPs with incrementing HNs.
 // @author       Gavin Canon-Phratsachack (https://github.com/gncnpk)
 // @match        https://beta.waze.com/*editor*
@@ -225,7 +225,7 @@
         let originalRPP = sdk.DataModel.Venues.getById({
             "venueId": originalRPPId
         });
-        if (!originalRPP.isResidential) {
+        if (selection.objectType !== "venue") {
             return
         }
         let originalRPPAddress = sdk.DataModel.Venues.getAddress({
